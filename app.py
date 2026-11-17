@@ -156,6 +156,10 @@ def init_db():
             action TEXT NOT NULL, detail TEXT NOT NULL
         )""")
         conn.execute('CREATE TABLE IF NOT EXISTS record_requests (request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, record_id INTEGER NOT NULL)')
+        conn.execute('''CREATE TABLE IF NOT EXISTS hourly_records (
+            id TEXT PRIMARY KEY, work_date TEXT NOT NULL, hours TEXT NOT NULL,
+            hourly_rate TEXT NOT NULL, note TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
+            fingerprint TEXT NOT NULL)''')
         conn.execute('CREATE TABLE IF NOT EXISTS submission_cancellations (kind TEXT NOT NULL, request_id TEXT NOT NULL, PRIMARY KEY(kind,request_id))')
         conn.execute('CREATE TABLE IF NOT EXISTS submission_identity (id INTEGER PRIMARY KEY CHECK(id=1), epoch TEXT NOT NULL)')
         conn.execute('INSERT OR IGNORE INTO submission_identity VALUES (1,?)', (uuid4().hex,))
@@ -196,6 +200,8 @@ def check_submission_epoch(conn, epoch):
 def submission_result(conn, kind, request_id):
     if kind == 'records':
         row = conn.execute('SELECT r.id,r.deleted FROM record_requests q JOIN records r ON r.id=q.record_id WHERE q.request_id=?', (request_id,)).fetchone()
+    elif kind == 'hourly':
+        row = conn.execute('SELECT id,deleted FROM hourly_records WHERE id=?', (request_id,)).fetchone()
     else:
         row = conn.execute('SELECT id,voided FROM payments WHERE id=?', (request_id,)).fetchone()
     if row:
@@ -211,14 +217,14 @@ def ensure_not_cancelled(conn, kind, request_id):
 
 
 @app.get('/api/submissions/{kind}/{request_id}')
-def check_submission(kind: Literal['records', 'payments'], request_id: SubmissionId, epoch: SubmissionId):
+def check_submission(kind: Literal['records', 'payments', 'hourly'], request_id: SubmissionId, epoch: SubmissionId):
     with database() as conn:
         check_submission_epoch(conn, epoch)
         return submission_result(conn, kind, request_id)
 
 
 @app.post('/api/submissions/{kind}/{request_id}/cancel')
-def cancel_submission(kind: Literal['records', 'payments'], request_id: SubmissionId, epoch: SubmissionId):
+def cancel_submission(kind: Literal['records', 'payments', 'hourly'], request_id: SubmissionId, epoch: SubmissionId):
     with database(write=True) as conn:
         check_submission_epoch(conn, epoch)
         result = submission_result(conn, kind, request_id)
@@ -316,8 +322,9 @@ def attendance_for_month(conn, month):
         result["hours_per_ot"] = result["hours_per_ot"] if result["hours_per_ot"] is not None else 2.5
         result["subsidy_per_ot"] = result["subsidy_per_ot"] if result["subsidy_per_ot"] is not None else 10
         return result
-    days = conn.execute("""SELECT COUNT(DISTINCT record_date) FROM records
-        WHERE deleted = 0 AND substr(record_date, 1, 7) = ?""", (month,)).fetchone()[0]
+    days = conn.execute('''SELECT COUNT(*) FROM (
+        SELECT record_date FROM records WHERE deleted=0 AND substr(record_date,1,7)=?
+        UNION SELECT work_date FROM hourly_records WHERE deleted=0 AND substr(work_date,1,7)=?)''', (month, month)).fetchone()[0]
     return dict(month=month, work_days=days, daily_regular_hours=8, overtime_count=0,
                 hours_per_ot=2.5, subsidy_per_ot=10)
 
@@ -366,6 +373,14 @@ def ledger_data(conn, month):
         row["amount"] = amount(money(row["unit_price"]) * row['payable_quantity'])
         row['deduction_amount'] = amount(money(row['gross_amount']) - money(row['amount']))
     records = [row for row in rows if not row["deleted"]]
+    hourly_where = '' if month == 'ALL' else 'WHERE substr(work_date,1,7)=?'
+    hourly_rows = [dict(row) for row in conn.execute(f'SELECT * FROM hourly_records {hourly_where} ORDER BY work_date DESC,id', () if month == 'ALL' else (month,))]
+    for row in hourly_rows:
+        row['amount'] = amount(money(row['hours']) * money(row['hourly_rate']))
+        row.pop('fingerprint')
+    hourly_records = [row for row in hourly_rows if not row['deleted']]
+    hourly_pay = amount(sum((money(row['amount']) for row in hourly_records), Decimal(0)))
+    hourly_hours = float(sum((money(row['hours']) for row in hourly_records), Decimal(0)))
     raw_months = [row[0] for row in conn.execute("""
         SELECT substr(record_date, 1, 7) AS m FROM records WHERE deleted = 0
         UNION SELECT substr(work_date, 1, 7) FROM overtime_days
@@ -374,6 +389,7 @@ def ledger_data(conn, month):
         UNION SELECT month FROM daily_months
         UNION SELECT month FROM attendance_bonuses
         UNION SELECT month FROM payments
+        UNION SELECT substr(work_date,1,7) FROM hourly_records
     """)]
     months = []
     for value in raw_months:
@@ -400,7 +416,7 @@ def ledger_data(conn, month):
     paid = amount(sum((money(row['amount']) for row in payments if not row['voided']), Decimal(0)))
     for row in payments:
         row['amount'] = amount(row['amount'])
-    total_pay = amount(money(piece_wage) + money(summary["subsidy"]) + bonus)
+    total_pay = amount(money(piece_wage) + money(hourly_pay) + money(summary["subsidy"]) + bonus)
     difference = amount(money(total_pay) - money(paid))
     status = '超额到账' if difference < 0 else '已结清' if difference == 0 else '部分到账' if paid else '未到账'
     pending_prices = any(row['unit_price'] is None for row in records)
@@ -409,7 +425,8 @@ def ledger_data(conn, month):
                           pending_prices=pending_prices, unconfirmed_bonus_months=unconfirmed,
                           bonus_awarded=bool(bonus_rows[0]['awarded']) if month != 'ALL' and bonus_rows else None)
     total_hours = regular_hours + summary["hours"]
-    totals = dict(piece_wage=piece_wage, total_pay=total_pay, work_days=work_days, attendance_bonus=bonus,
+    totals = dict(piece_wage=piece_wage, hourly_pay=hourly_pay, hourly_work_hours=hourly_hours,
+                  total_pay=total_pay, work_days=work_days, attendance_bonus=bonus,
                   rejection_deduction=amount(sum((money(row['deduction_amount']) for row in records), Decimal(0))),
                   regular_hours=regular_hours, total_hours=total_hours,
                   daily_wage=amount(money(total_pay) / money(work_days)) if work_days else 0,
@@ -417,6 +434,7 @@ def ledger_data(conn, month):
     locks = [row[0] for row in conn.execute("SELECT month FROM month_locks")]
     legacy_all = conn.execute("SELECT * FROM attendance WHERE month = 'ALL'").fetchone()
     return dict(records=records, deleted_records=[row for row in rows if row["deleted"]], submission_epoch=submission_epoch(conn),
+                hourly_records=hourly_records, deleted_hourly_records=[row for row in hourly_rows if row['deleted']],
                 reconciliation=reconciliation, payments=payments,
                 leave_days=[dict(row) for row in conn.execute("SELECT * FROM leave_days ORDER BY work_date") if month == 'ALL' or row['work_date'].startswith(month)],
                 part_types=[dict(row) for row in conn.execute("SELECT * FROM part_types ORDER BY name")],
@@ -651,6 +669,90 @@ def set_month_lock(item: MonthLock):
     return {"status": "ok"}
 
 
+class HourlyWork(BaseModel):
+    work_date: date
+    hours: Decimal = Field(gt=0, le=24, decimal_places=4, allow_inf_nan=False)
+    hourly_rate: Money = Decimal('35')
+    note: str = Field(default='', max_length=2000)
+
+
+class HourlySubmission(HourlyWork):
+    id: SubmissionId
+    submission_epoch: Optional[SubmissionId] = None
+
+
+def hourly_values(item):
+    return dict(work_date=item.work_date.isoformat(), hours=format(item.hours.normalize(), 'f'),
+                hourly_rate=format(item.hourly_rate.normalize(), 'f'), note=item.note)
+
+
+def check_hourly_day(conn, day, hours, excluding=''):
+    if date.fromisoformat(day) > date.today():
+        raise HTTPException(400, '不能记录未来日期的大工')
+    others = conn.execute('SELECT hours FROM hourly_records WHERE work_date=? AND deleted=0 AND id!=?', (day, excluding))
+    if sum((money(row['hours']) for row in others), money(hours)) > 24:
+        raise HTTPException(400, '当天大工时长合计不能超过24小时')
+
+
+@app.post('/api/hourly')
+def add_hourly(item: HourlySubmission):
+    values = hourly_values(item)
+    fingerprint = hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    with database(write=True) as conn:
+        check_submission_epoch(conn, item.submission_epoch)
+        ensure_not_cancelled(conn, 'hourly', item.id)
+        previous = conn.execute('SELECT * FROM hourly_records WHERE id=?', (item.id,)).fetchone()
+        if previous:
+            if previous['fingerprint'] != fingerprint:
+                raise HTTPException(409, '该提交标识已保存其他大工内容，请核对原提交')
+            return dict(status='ok', state='saved', id=item.id, deleted=previous['deleted'])
+        ensure_editable(conn, values['work_date'][:7])
+        check_hourly_day(conn, values['work_date'], item.hours)
+        conn.execute('INSERT INTO hourly_records(id,work_date,hours,hourly_rate,note,fingerprint) VALUES (?,?,?,?,?,?)',
+                     (item.id, *values.values(), fingerprint))
+        audit(conn, '新增大工', dict(id=item.id, **values))
+    return dict(status='ok', state='saved', id=item.id, deleted=0)
+
+
+@app.put('/api/hourly/{record_id}')
+def edit_hourly(record_id: SubmissionId, item: HourlyWork):
+    values = hourly_values(item)
+    with database(write=True) as conn:
+        old = conn.execute('SELECT * FROM hourly_records WHERE id=? AND deleted=0', (record_id,)).fetchone()
+        if not old:
+            raise HTTPException(404, '大工记录不存在')
+        ensure_editable(conn, old['work_date'][:7])
+        ensure_editable(conn, values['work_date'][:7])
+        check_hourly_day(conn, values['work_date'], item.hours, record_id)
+        conn.execute('UPDATE hourly_records SET work_date=?,hours=?,hourly_rate=?,note=? WHERE id=?', (*values.values(), record_id))
+        audit(conn, '编辑大工', dict(before=dict(old), after=values))
+    return dict(status='ok')
+
+
+def set_hourly_deleted(record_id, deleted):
+    with database(write=True) as conn:
+        row = conn.execute('SELECT * FROM hourly_records WHERE id=?', (record_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, '大工记录不存在')
+        ensure_editable(conn, row['work_date'][:7])
+        if not deleted:
+            check_hourly_day(conn, row['work_date'], row['hours'], record_id)
+        if row['deleted'] != deleted:
+            conn.execute('UPDATE hourly_records SET deleted=? WHERE id=?', (deleted, record_id))
+            audit(conn, '删除大工' if deleted else '恢复大工', dict(row))
+    return dict(status='ok')
+
+
+@app.delete('/api/hourly/{record_id}')
+def delete_hourly(record_id: SubmissionId):
+    return set_hourly_deleted(record_id, 1)
+
+
+@app.post('/api/hourly/{record_id}/restore')
+def restore_hourly(record_id: SubmissionId):
+    return set_hourly_deleted(record_id, 0)
+
+
 class RejectionUpdate(BaseModel):
     quantity: int = Field(ge=0, le=100000000)
     reason: str = Field(default='', max_length=2000)
@@ -733,7 +835,7 @@ def void_payment(payment_id: str):
     return {'status': 'ok'}
 
 
-BACKUP_TABLES = ("part_types", "records", "attendance", "overtime_days", "month_locks", "audit_log", "daily_months", "leave_days", "rejections", "attendance_bonuses", "payments", "record_requests", "submission_cancellations")
+BACKUP_TABLES = ("part_types", "records", "attendance", "overtime_days", "month_locks", "audit_log", "daily_months", "leave_days", "rejections", "attendance_bonuses", "payments", "record_requests", "submission_cancellations", "hourly_records")
 
 
 def backup_payload(conn):
@@ -813,8 +915,14 @@ class BackupRecordRequest(BaseModel):
 
 
 class BackupCancellation(BaseModel):
-    kind: Literal['records', 'payments']
+    kind: Literal['records', 'payments', 'hourly']
     request_id: SubmissionId
+
+
+class BackupHourly(HourlyWork):
+    id: SubmissionId
+    deleted: Literal[0, 1] = 0
+    fingerprint: Annotated[str, StringConstraints(pattern=r'^[a-f0-9]{64}$')]
 
 
 class BackupTables(BaseModel):
@@ -832,6 +940,7 @@ class BackupTables(BaseModel):
     payments: list[BackupPayment] = Field(default_factory=list, max_length=100000)
     record_requests: list[BackupRecordRequest] = Field(default_factory=list, max_length=100000)
     submission_cancellations: list[BackupCancellation] = Field(default_factory=list, max_length=100000)
+    hourly_records: list[BackupHourly] = Field(default_factory=list, max_length=100000)
 
 
 class BackupPayload(BaseModel):
@@ -848,6 +957,15 @@ def validate_backup_tables(payload: BackupPayload):
             raise HTTPException(400, '交件提交标识引用了不存在的记录')
     saved_requests = {('records', row['request_id']) for row in tables['record_requests']}
     saved_requests.update(('payments', row['id']) for row in tables['payments'])
+    saved_requests.update(('hourly', row['id']) for row in tables['hourly_records'])
+    hourly_days = {}
+    for row in tables['hourly_records']:
+        if date.fromisoformat(row['work_date']) > date.today():
+            raise HTTPException(400, '备份包含未来大工日期')
+        if not row['deleted']:
+            hourly_days[row['work_date']] = hourly_days.get(row['work_date'], Decimal(0)) + money(row['hours'])
+    if any(hours > 24 for hours in hourly_days.values()):
+        raise HTTPException(400, '备份中当天大工合计超过24小时')
     if any((row['kind'], row['request_id']) in saved_requests for row in tables['submission_cancellations']):
         raise HTTPException(400, '提交取消标记与已保存记录冲突')
     for row in tables['rejections']:
@@ -999,7 +1117,7 @@ def restore_backup(payload: BackupPayload):
 
 
 @app.get("/api/export")
-def export_csv(month: str = "ALL", kind: Literal["records", "overtime", "statement"] = "records"):
+def export_csv(month: str = "ALL", kind: Literal["records", "overtime", "statement", "hourly"] = "records"):
     if kind == "statement":
         if month == "ALL":
             raise HTTPException(400, "请选择具体月份后导出月结单")
@@ -1012,6 +1130,8 @@ def export_csv(month: str = "ALL", kind: Literal["records", "overtime", "stateme
     writer = csv.writer(output)
     if kind == "statement":
         write_monthly_statement(writer, data, legacy, month)
+    elif kind == 'hourly':
+        write_hourly_csv(writer, data['hourly_records'])
     elif kind == "records":
         writer.writerow(["日期", "种类", "提交数量", "记录单价", "合格计件金额", "备注", "不合格数量", "计薪数量", "扣件金额", "扣件原因"])
         for row in data["records"]:
@@ -1028,6 +1148,12 @@ def export_csv(month: str = "ALL", kind: Literal["records", "overtime", "stateme
                                  amount(money(row["overtime_count"]) * money(row["subsidy_per_ot"] if row["subsidy_per_ot"] is not None else 10)), f"未分配日期 {row['overtime_count']} 次"])
     return Response(output.getvalue().encode("utf-8-sig"), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="wage-{kind}-{month}.csv"'})
+
+
+def write_hourly_csv(writer, records):
+    writer.writerow(['日期', '大工小时数', '小时单价（元）', '大工工资（元）', '备注'])
+    for row in records:
+        writer.writerow([row['work_date'], row['hours'], row['hourly_rate'], format(money(row['amount']), '.2f'), csv_text(row['note'])])
 
 
 def write_monthly_statement(writer, data, legacy, month):
@@ -1049,10 +1175,12 @@ def write_monthly_statement(writer, data, legacy, month):
         ['请假时长（小时）', number(att['leave_hours']) if att.get('daily_mode') else '未记录（旧月度考勤）'],
         ['加班次数', ot['count']], ['加班工时（小时）', number(ot['hours'])],
         ['总工时（小时）', number(totals['total_hours'])],
+        ['其中大工小时数（不重复计入总工时）', number(totals['hourly_work_hours'])],
         [], ['工资组成'],
         ['原计件金额（元）', yuan(sum((money(row['gross_amount']) for row in data['records']), Decimal(0)))],
         ['不合格扣件（元）', yuan(totals['rejection_deduction'])],
         ['合格计件金额（元）', yuan(totals['piece_wage'])],
+        ['大工计时工资（元）', yuan(totals['hourly_pay'])],
         ['加班补贴（元）', yuan(ot['subsidy'])],
         ['全勤奖（元）', yuan(totals['attendance_bonus'])],
         ['全勤确认', '未确认（暂计0元）' if info['bonus_awarded'] is None else '已确认有奖' if info['bonus_awarded'] else '已确认无奖'],
@@ -1067,6 +1195,8 @@ def write_monthly_statement(writer, data, legacy, month):
         [], ['核对提示'],
     ])
     warnings = []
+    if totals['hourly_work_hours'] > totals['total_hours']:
+        warnings.append('大工小时数超过当前考勤总工时，请核对出勤和加班；总工时未自动增加。')
     if info['pending_prices']:
         warnings.append('存在待定价交件，相关金额暂计0元，应发尚不完整。')
     if info['unconfirmed_bonus_months']:
@@ -1083,6 +1213,8 @@ def write_monthly_statement(writer, data, legacy, month):
                          row['unit_price'] if row['unit_price'] is not None else '待定价', yuan(row['gross_amount']),
                          row['rejected_quantity'], row['payable_quantity'], yuan(row['deduction_amount']),
                          yuan(row['amount']), csv_text(row['rejection_reason']), csv_text(row['note'])])
+    writer.writerows([[], ['大工计时明细（时段不另计件，时长已包含在考勤内）']])
+    write_hourly_csv(writer, data['hourly_records'])
     writer.writerows([[], ['请假明细'], ['日期', '请假小时', '备注']])
     for row in data['leave_days']:
         writer.writerow([row['work_date'], number(row['hours']), csv_text(row['note'])])

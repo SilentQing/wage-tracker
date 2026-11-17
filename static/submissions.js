@@ -6,7 +6,7 @@ function readPendingSubmissions() {
         const key = localStorage.key(index);
         if (!key.startsWith(submissionPrefix)) continue;
         const item = JSON.parse(localStorage.getItem(key));
-        if (!item || !['records', 'payments'].includes(item.kind) || !/^[a-zA-Z0-9-]{16,64}$/.test(item.id)
+        if (!item || !['records', 'payments', 'hourly'].includes(item.kind) || !/^[a-zA-Z0-9-]{16,64}$/.test(item.id)
             || !/^[a-zA-Z0-9-]{16,64}$/.test(item.epoch) || !item.payload || typeof item.payload !== 'object'
             || key !== submissionPrefix + item.kind + '.' + item.id) {
             throw new Error('待确认提交数据损坏，请先保留浏览器数据并核对账本');
@@ -35,6 +35,7 @@ function renderPendingSubmissions() {
             const payload = item.payload;
             label.textContent = item.kind === 'records'
                 ? `待确认交件：${payload.record_date} ${payload.part_name} ${payload.quantity}件；单价 ${payload.unit_price ?? '默认价'}；备注 ${payload.note || '无'}`
+                : item.kind === 'hourly' ? `待确认大工：${payload.work_date} ${payload.hours}小时 × ${payload.hourly_rate}元；备注 ${payload.note || '无'}`
                 : `待确认到账：${payload.month}工资，${payload.paid_date}到账 ${payload.amount}元；备注 ${payload.note || '无'}`;
             row.append(label);
             const stale = currentState.submission_epoch && item.epoch !== currentState.submission_epoch;
@@ -56,15 +57,17 @@ function renderPendingSubmissions() {
         }
     } catch {
         section.hidden = false;
-        list.textContent = '浏览器待确认存储不可用或数据损坏，已停止新增交件和到账提交；请先核对账本，勿直接清除未决数据。';
+        list.textContent = '浏览器待确认存储不可用或数据损坏，已停止新增交件、大工和到账提交；请先核对账本，勿直接清除未决数据。';
     }
 }
 
 function clearMatchingSubmissionForm(item) {
-    const current = item.kind === 'records' ? recordSubmissionPayload() : paymentSubmissionPayload();
+    const current = item.kind === 'records' ? recordSubmissionPayload() : item.kind === 'hourly' ? hourlySubmissionPayload() : paymentSubmissionPayload();
     if (JSON.stringify(current) !== JSON.stringify(item.payload)) return;
     if (item.kind === 'records') {
         if (editingRecordId === null) cancelRecordEdit();
+    } else if (item.kind === 'hourly') {
+        if (editingHourlyId === null) cancelHourlyEdit();
     } else {
         document.getElementById('paymentAmount').value = '';
         document.getElementById('paymentNote').value = '';
@@ -115,10 +118,10 @@ async function processPendingSubmission(item, action) {
         confirmed = true;
         localStorage.removeItem(submissionKey(item));
         if (result.state === 'saved') clearMatchingSubmissionForm(item);
-        const month = item.kind === 'records' ? item.payload.record_date.slice(0, 7) : item.payload.month;
+        const month = item.kind === 'records' ? item.payload.record_date.slice(0, 7) : item.kind === 'hourly' ? item.payload.work_date.slice(0, 7) : item.payload.month;
         await loadData(month);
         showStatus(result.state === 'cancelled' ? '本次提交已取消，迟到请求不会入账。'
-            : result.deleted ? '原交件已保存，但现已删除；未重新新增或恢复。'
+            : result.deleted ? '原记录已保存，但现已删除；未重新新增或恢复。'
             : result.voided ? '原到账已保存，但现已作废；未重新入账。'
             : '已保存（已核对提交结果，不会重复入账）');
     } catch (error) {

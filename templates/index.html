@@ -36,6 +36,7 @@
                 <button onclick="downloadExport('records')" class="border rounded-lg px-3 py-2">导出交件 CSV</button>
                 <button onclick="downloadExport('overtime')" class="border rounded-lg px-3 py-2">导出加班 CSV</button>
                 <button onclick="downloadExport('statement')" class="border rounded-lg px-3 py-2">导出完整月结单 CSV</button>
+                <button onclick="downloadExport('hourly')" class="border rounded-lg px-3 py-2">导出大工 CSV</button>
                 <a href="/api/backup" download class="border rounded-lg px-3 py-2">下载完整备份</a>
                 <label class="border rounded-lg px-3 py-2 cursor-pointer">恢复完整备份
                     <input id="backupFile" type="file" accept=".json,application/json" onchange="restoreBackup(this)" data-write class="hidden">
@@ -155,7 +156,7 @@
                         <label class="block text-sm">上班天数（天）<input type="number" min="0" max="31" step="0.5" id="attDays" onchange="saveAttendance()" class="w-full border rounded-lg px-3 py-2 text-sm"></label>
                         <label class="block text-sm">正班日工时（小时）<input type="number" min="0" max="24" step="0.5" id="attDailyHours" onchange="saveAttendance()" class="w-full border rounded-lg px-3 py-2 text-sm"></label>
                     </div>
-                    <button onclick="syncWorkDaysFromRecords()" class="border rounded-lg px-3 py-2 text-sm">按有交件的日期数填入（<span id="distinctDaysCount">0</span>天）</button>
+                    <button onclick="syncWorkDaysFromRecords()" class="border rounded-lg px-3 py-2 text-sm">按交件或大工日期填入（<span id="distinctDaysCount">0</span>天）</button>
                 </div>
                 <div id="legacyOvertimeSettings" class="space-y-3 mt-3" hidden>
                     <label class="block text-sm" for="attOtCount">未分配日期的历史加班（次）</label>
@@ -202,6 +203,25 @@
                 </table>
             </div>
         </div>
+        <section class="bg-white p-4 rounded-xl shadow-sm space-y-3" aria-labelledby="hourlyHeading">
+            <h2 id="hourlyHeading" class="font-bold">大工计时工资</h2>
+            <p class="text-sm">暂定 35 元/小时，请核对后填写，可按本条修改。每条保留当时单价。大工时段不另计件，同日其他时段的计件正常录入。</p>
+            <p class="text-xs text-slate-500">大工时长包含在正班或加班工时内，不会重复加到总工时；请在考勤日历或考勤设置维护实际出勤。</p>
+            <p id="hourlySummary" class="text-sm" aria-live="polite"></p>
+            <p id="hourlyWarning" class="text-sm text-amber-800"></p>
+            <form id="hourlyForm" onsubmit="submitHourly(event)" class="space-y-3">
+                <div class="grid grid-cols-2 gap-3">
+                    <label class="block text-sm">日期<input id="hourlyDate" type="date" required class="block w-full border rounded-lg px-3 py-2"></label>
+                    <label class="block text-sm">大工小时数<input id="hourlyHours" type="number" required min="0.0001" max="24" step="0.0001" placeholder="例如 3" class="block w-full border rounded-lg px-3 py-2"></label>
+                    <label class="block text-sm">小时单价（元）<input id="hourlyRate" type="number" required min="0" max="100000000" step="0.000001" value="35" class="block w-full border rounded-lg px-3 py-2"></label>
+                    <label class="block text-sm">备注<input id="hourlyNote" maxlength="2000" placeholder="工作内容或时段（选填）" class="block w-full border rounded-lg px-3 py-2"></label>
+                </div>
+                <button id="hourlySubmit" class="border rounded-lg px-3 py-2">添加大工记录</button>
+                <button id="hourlyCancelEdit" hidden type="button" onclick="cancelHourlyEdit()" class="border rounded-lg px-3 py-2">取消编辑</button>
+            </form>
+            <div id="hourlyRecords" class="space-y-2"></div>
+            <details><summary class="text-sm font-bold cursor-pointer">已删除大工（当前周期）</summary><div id="deletedHourlyRecords" class="space-y-2"></div></details>
+        </section>
         <section class="bg-white p-4 rounded-xl shadow-sm space-y-3" aria-labelledby="payrollHeading">
             <h2 id="payrollHeading" class="font-bold">工资到账对账</h2>
             <p id="payrollSummary" class="text-sm" aria-live="polite"></p>
@@ -294,6 +314,7 @@
         </form>
     </dialog>
     <script src="/static/payroll.js"></script>
+    <script src="/static/hourly.js"></script>
     <script src="/static/submissions.js"></script>
     <script src="/static/backups.js"></script>
     <script src="/static/app.js"></script>

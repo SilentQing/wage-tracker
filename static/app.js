@@ -151,6 +151,7 @@ function renderAll() {
         payByPart[record.part_name] = (payByPart[record.part_name] || 0) + record.amount;
         if (record.unit_price === null) unpriced.add(record.part_name);
     });
+    currentState.hourly_records.forEach(record => dateSet.add(record.work_date));
     distinctDays = dateSet.size;
     document.getElementById('distinctDaysCount').textContent = distinctDays;
     document.getElementById('unpricedAlert').classList.toggle('hidden', unpriced.size === 0);
@@ -177,7 +178,7 @@ function renderAll() {
     const summary = currentState.overtime_summary;
     const totals = currentState.totals;
     document.getElementById('statTotalPay').textContent = `¥${totals.total_pay.toFixed(2)}`;
-    document.getElementById('statPaySub').textContent = `合格计件 ¥${totals.piece_wage.toFixed(2)} + 补贴 ¥${summary.subsidy.toFixed(2)} + 全勤 ¥${totals.attendance_bonus.toFixed(2)}`;
+    document.getElementById('statPaySub').textContent = `合格计件 ¥${totals.piece_wage.toFixed(2)} + 大工 ¥${totals.hourly_pay.toFixed(2)} + 补贴 ¥${summary.subsidy.toFixed(2)} + 全勤 ¥${totals.attendance_bonus.toFixed(2)}`;
     document.getElementById('statDailyWage').textContent = `¥${totals.daily_wage.toFixed(2)}`;
     document.getElementById('statDaysSub').textContent = `按 ${totals.work_days} 天计算`;
     document.getElementById('statHourlyWage').textContent = `¥${totals.hourly_wage.toFixed(2)}`;
@@ -229,6 +230,7 @@ function renderOvertimeCalendar() {
     if (!currentState.totals) return;
     renderDailyAttendance();
     renderPayroll();
+    renderHourly();
     renderPendingSubmissions();
     const month = document.getElementById('monthSelect').value;
     const allMonths = month === 'ALL';

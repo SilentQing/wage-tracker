@@ -10,6 +10,7 @@ import time
 import urllib.request
 from playwright.sync_api import sync_playwright, expect
 from browser_submissions import check_submissions
+from browser_hourly import check_hourly
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -160,9 +161,10 @@ def main():
                 expect(page.locator('#remoteBackupStatus')).to_contain_text('待重试 0 份')
                 expect(page.locator('#backupFiles')).to_contain_text('两文件上传及下载校验通过')
                 check_submissions(page, url)
+                check_hourly(page, url)
                 assert not errors, errors
                 browser.close()
-            print('PASS: calendar, payroll, backup/restore, simulated WebDAV UI, durable submissions with lost requests/responses and reload; no page errors')
+            print('PASS: calendar, payroll, backup/restore, WebDAV UI, durable submissions and hourly wages/edit/restore/lock/retry/export; no page errors')
         finally:
             server.terminate()
             server.wait(timeout=10)
