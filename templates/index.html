@@ -56,27 +56,19 @@
             </div>
         </div>
 
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <div class="bg-emerald-600 text-white p-4 rounded-xl shadow-sm">
-                <div class="text-xs opacity-85">当前总收入 (含补贴)</div>
-                <div id="statTotalPay" class="text-2xl font-bold mt-1">¥0.00</div>
-                <div id="statPaySub" class="text-xs opacity-80 mt-1">计件 ¥0 + 补贴 ¥0</div>
-            </div>
-            <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                <div class="text-xs text-slate-500">平均日薪</div>
-                <div id="statDailyWage" class="text-2xl font-bold text-slate-900 mt-1">¥0.00</div>
-                <div id="statDaysSub" class="text-xs text-slate-400 mt-1">按 0 天计算</div>
-            </div>
-            <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                <div class="text-xs text-slate-500">实际时薪</div>
-                <div id="statHourlyWage" class="text-2xl font-bold text-blue-600 mt-1">¥0.00</div>
-                <div id="statHoursSub" class="text-xs text-slate-400 mt-1">总工时 0 小时</div>
-            </div>
-            <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                <div class="text-xs text-slate-500">累计交件总数</div>
-                <div id="statTotalQty" class="text-2xl font-bold text-slate-900 mt-1">0 <span class="text-sm font-normal">件</span></div>
-                <div id="statTypesSub" class="text-xs text-slate-400 mt-1">共 0 个种类</div>
-            </div>
+        <div class="grid grid-cols-2 gap-3">
+            <button type="button" id="incomeSummaryButton" disabled onclick="document.getElementById('incomeSummaryDialog').showModal()" aria-haspopup="dialog" aria-controls="incomeSummaryDialog" class="bg-emerald-600 text-white p-4 rounded-xl shadow-sm text-left">
+                <span class="block text-xs opacity-85">当前总收入 (含补贴)</span>
+                <span id="statTotalPay" class="block text-2xl font-bold mt-1">¥0.00</span>
+                <span id="statPaySub" class="block text-xs opacity-80 mt-1">计件 ¥0 + 补贴 ¥0</span>
+                <span class="block text-xs mt-1">查看日薪与时薪</span>
+            </button>
+            <button type="button" id="quantitySummaryButton" onclick="openQuantitySummary()" aria-haspopup="dialog" aria-controls="quantitySummaryDialog" class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 text-left">
+                <span class="block text-xs text-slate-500">累计交件总数</span>
+                <span id="statTotalQty" class="block text-2xl font-bold text-slate-900 mt-1">0 件</span>
+                <span id="statTypesSub" class="block text-xs text-slate-400 mt-1">共 0 个种类</span>
+                <span class="block text-xs text-blue-600 mt-1">点击查看各产品数量</span>
+            </button>
         </div>
 
         <div class="grid md:grid-cols-2 gap-4">
@@ -267,6 +259,39 @@
             <ul id="auditLog" class="mt-3 text-xs text-slate-500"></ul>
         </details>
     </div>
+
+    <dialog id="incomeSummaryDialog" aria-labelledby="incomeSummaryTitle" class="rounded-xl p-5 max-w-sm w-full shadow-xl">
+        <h2 id="incomeSummaryTitle" class="font-bold">日薪与时薪</h2>
+        <p id="incomeSummaryPeriod" class="text-sm text-slate-500 mt-1"></p>
+        <div class="space-y-3 mt-3">
+            <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                <div class="text-xs text-slate-500">平均日薪（总收入 ÷ 出勤天数）</div>
+                <div id="statDailyWage" class="text-2xl font-bold text-slate-900 mt-1">¥0.00</div>
+                <div id="statDaysSub" class="text-xs text-slate-400 mt-1">按 0 天计算</div>
+            </div>
+            <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                <div class="text-xs text-slate-500">实际时薪（总收入 ÷ 总工时）</div>
+                <div id="statHourlyWage" class="text-2xl font-bold text-blue-600 mt-1">¥0.00</div>
+                <div id="statHoursSub" class="text-xs text-slate-400 mt-1">总工时 0 小时</div>
+            </div>
+        </div>
+        <form method="dialog" class="mt-3"><button class="border rounded-lg px-3 py-2 text-sm">关闭</button></form>
+    </dialog>
+
+    <dialog id="quantitySummaryDialog" aria-labelledby="quantitySummaryTitle" class="rounded-xl p-5 max-w-sm w-full shadow-xl">
+        <h2 id="quantitySummaryTitle" class="font-bold">各产品交件数量</h2>
+        <p id="quantitySummaryPeriod" class="text-sm text-slate-500 mt-1"></p>
+        <p class="text-xs text-slate-500 mt-1">按原始交件数量汇总，含不合格扣件，不含已删除记录。</p>
+        <div class="mt-3" style="max-height:60vh;overflow-y:auto">
+            <table class="w-full text-sm">
+                <thead><tr class="border-b"><th scope="col" class="text-left py-2">产品</th><th scope="col" class="text-right py-2">交件数量（件）</th></tr></thead>
+                <tbody id="quantitySummaryRows"></tbody>
+            </table>
+            <p id="quantitySummaryEmpty" hidden class="text-sm text-slate-500 py-2">当前周期暂无交件记录</p>
+        </div>
+        <p id="quantitySummaryTotal" class="font-bold mt-3"></p>
+        <form method="dialog" class="mt-3"><button class="border rounded-lg px-3 py-2 text-sm">关闭</button></form>
+    </dialog>
 
     <dialog id="overtimeDialog" class="rounded-xl p-5 max-w-sm w-full shadow-xl">
         <h2 id="dayEditorTitle" class="font-bold">当天考勤</h2>

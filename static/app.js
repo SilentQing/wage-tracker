@@ -134,6 +134,41 @@ async function mutate(url, method, payload, onSaved = () => {}, month) {
     }
 }
 
+function renderQuantitySummary() {
+    const quantities = new Map();
+    for (const record of currentState.records) {
+        quantities.set(record.part_name, (quantities.get(record.part_name) || 0) + record.quantity);
+    }
+    const entries = Array.from(quantities).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'));
+    const rows = entries.map(([name, quantity]) => {
+        const row = document.createElement('tr');
+        row.className = 'border-b';
+        const product = document.createElement('td');
+        product.className = 'py-2 break-words';
+        product.style.overflowWrap = 'anywhere';
+        product.textContent = name;
+        const count = document.createElement('td');
+        count.className = 'py-2 text-right';
+        count.textContent = String(quantity);
+        row.append(product, count);
+        return row;
+    });
+    document.getElementById('quantitySummaryRows').replaceChildren(...rows);
+    const month = document.getElementById('monthSelect').value;
+    document.getElementById('quantitySummaryPeriod').textContent = month === 'ALL' ? '全部累计' : `${month} 月`;
+    document.getElementById('quantitySummaryEmpty').hidden = entries.length > 0;
+    document.getElementById('quantitySummaryTotal').textContent = `合计 ${entries.reduce((sum, entry) => sum + entry[1], 0)} 件 · ${entries.length} 种产品`;
+}
+
+function openQuantitySummary() {
+    if (!currentState.totals) {
+        showStatus('请等待账本加载完成');
+        return;
+    }
+    renderQuantitySummary();
+    document.getElementById('quantitySummaryDialog').showModal();
+}
+
 function renderAll() {
     const qtyByPart = Object.create(null);
     const payByPart = Object.create(null);
@@ -179,12 +214,16 @@ function renderAll() {
     const totals = currentState.totals;
     document.getElementById('statTotalPay').textContent = `¥${totals.total_pay.toFixed(2)}`;
     document.getElementById('statPaySub').textContent = `合格计件 ¥${totals.piece_wage.toFixed(2)} + 大工 ¥${totals.hourly_pay.toFixed(2)} + 补贴 ¥${summary.subsidy.toFixed(2)} + 全勤 ¥${totals.attendance_bonus.toFixed(2)}`;
+    const period = document.getElementById('monthSelect').selectedOptions[0].textContent;
+    document.getElementById('incomeSummaryPeriod').textContent = `${period} · 总收入 ¥${totals.total_pay.toFixed(2)}`;
+    document.getElementById('incomeSummaryButton').disabled = false;
     document.getElementById('statDailyWage').textContent = `¥${totals.daily_wage.toFixed(2)}`;
     document.getElementById('statDaysSub').textContent = `按 ${totals.work_days} 天计算`;
     document.getElementById('statHourlyWage').textContent = `¥${totals.hourly_wage.toFixed(2)}`;
     document.getElementById('statHoursSub').textContent = `总工时 ${totals.total_hours.toFixed(1)}h (正班${totals.regular_hours.toFixed(1)}h + 加班${summary.hours.toFixed(1)}h)`;
     document.getElementById('statTotalQty').textContent = `${totalQty} 件`;
     document.getElementById('statTypesSub').textContent = `当前记录含 ${Object.keys(qtyByPart).length} 个种类`;
+    if (document.getElementById('quantitySummaryDialog').open) renderQuantitySummary();
     document.getElementById('authStatus').textContent = currentState.auth_enabled ? '已启用密码保护' : '应用密码保护未配置';
     const legacyWarning = document.getElementById('legacyWarning');
     legacyWarning.hidden = !currentState.legacy_all_attendance;
