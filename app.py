@@ -143,6 +143,9 @@ def init_db():
         for name in ["hours", "subsidy"]:
             if name not in columns:
                 conn.execute(f"ALTER TABLE overtime_days ADD COLUMN {name} REAL")
+        conn.execute("""CREATE TABLE IF NOT EXISTS monthly_goals (
+            month TEXT PRIMARY KEY, target REAL NOT NULL, part_name TEXT, rest_days INTEGER NOT NULL
+        )""")
         conn.execute("CREATE TABLE IF NOT EXISTS month_locks (month TEXT PRIMARY KEY)")
         conn.execute("CREATE TABLE IF NOT EXISTS daily_months (month TEXT PRIMARY KEY, through_date TEXT)")
         conn.execute("CREATE TABLE IF NOT EXISTS leave_days (work_date TEXT PRIMARY KEY, hours REAL NOT NULL, note TEXT NOT NULL DEFAULT '')")
@@ -388,6 +391,7 @@ def ledger_data(conn, month):
         UNION SELECT month FROM month_locks
         UNION SELECT month FROM daily_months
         UNION SELECT month FROM attendance_bonuses
+        UNION SELECT month FROM monthly_goals
         UNION SELECT month FROM payments
         UNION SELECT substr(work_date,1,7) FROM hourly_records
     """)]
@@ -433,7 +437,14 @@ def ledger_data(conn, month):
                   hourly_wage=amount(money(total_pay) / money(total_hours)) if total_hours else 0)
     locks = [row[0] for row in conn.execute("SELECT month FROM month_locks")]
     legacy_all = conn.execute("SELECT * FROM attendance WHERE month = 'ALL'").fetchone()
-    return dict(records=records, deleted_records=[row for row in rows if row["deleted"]], submission_epoch=submission_epoch(conn),
+    goal = conn.execute("SELECT * FROM monthly_goals WHERE month=?", (month,)).fetchone()
+    latest = None
+    if month != "ALL":
+        latest = conn.execute("""SELECT part_name, unit_price FROM records
+            WHERE deleted=0 AND record_date <= ? ORDER BY record_date DESC, id DESC LIMIT 1""",
+            (min(date.today().isoformat(), month + "-31"),)).fetchone()
+    return dict(monthly_goal=dict(goal) if goal else None, latest_product=dict(latest) if latest else None,
+                records=records, deleted_records=[row for row in rows if row["deleted"]], submission_epoch=submission_epoch(conn),
                 hourly_records=hourly_records, deleted_hourly_records=[row for row in hourly_rows if row['deleted']],
                 reconciliation=reconciliation, payments=payments,
                 leave_days=[dict(row) for row in conn.execute("SELECT * FROM leave_days ORDER BY work_date") if month == 'ALL' or row['work_date'].startswith(month)],
@@ -443,6 +454,25 @@ def ledger_data(conn, month):
                 audit_log=[dict(row) for row in conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT 20")],
                 auth_enabled=bool(os.environ.get("WAGE_PASSWORD")),
                 legacy_all_attendance=dict(legacy_all) if legacy_all else None)
+
+
+class MonthlyGoal(BaseModel):
+    month: str
+    target: Decimal = Field(gt=0, le=100000000, decimal_places=2)
+    part_name: Optional[Name] = None
+    rest_days: int = Field(ge=0, le=31, default=0)
+
+
+@app.put("/api/monthly-goal")
+def save_monthly_goal(item: MonthlyGoal):
+    month_start(item.month)
+    with database(write=True) as conn:
+        if item.part_name and not conn.execute("SELECT 1 FROM part_types WHERE name=?", (item.part_name,)).fetchone():
+            raise HTTPException(400, "请选择已有产品")
+        conn.execute("""INSERT INTO monthly_goals(month,target,part_name,rest_days) VALUES (?,?,?,?)
+            ON CONFLICT(month) DO UPDATE SET target=excluded.target,part_name=excluded.part_name,rest_days=excluded.rest_days""",
+            (item.month, float(item.target), item.part_name, item.rest_days))
+    return {"status": "ok"}
 
 
 @app.get("/api/data")
@@ -560,6 +590,7 @@ def rename_part(item: PartRename):
         if locked:
             raise HTTPException(409, "该类别关联已结算月份，请先解锁对应月份再改名")
         conn.execute("INSERT INTO part_types VALUES (?, ?)", (item.new_name, old["unit_price"]))
+        conn.execute("UPDATE monthly_goals SET part_name=? WHERE part_name=?", (item.new_name, item.old_name))
         conn.execute("UPDATE records SET part_name=? WHERE part_name=?", (item.new_name, item.old_name))
         conn.execute("DELETE FROM part_types WHERE name=?", (item.old_name,))
         audit(conn, "种类改名", item.model_dump())
@@ -835,7 +866,7 @@ def void_payment(payment_id: str):
     return {'status': 'ok'}
 
 
-BACKUP_TABLES = ("part_types", "records", "attendance", "overtime_days", "month_locks", "audit_log", "daily_months", "leave_days", "rejections", "attendance_bonuses", "payments", "record_requests", "submission_cancellations", "hourly_records")
+BACKUP_TABLES = ("part_types", "records", "attendance", "overtime_days", "month_locks", "audit_log", "daily_months", "leave_days", "rejections", "attendance_bonuses", "payments", "record_requests", "submission_cancellations", "hourly_records", "monthly_goals")
 
 
 def backup_payload(conn):
@@ -940,6 +971,7 @@ class BackupTables(BaseModel):
     payments: list[BackupPayment] = Field(default_factory=list, max_length=100000)
     record_requests: list[BackupRecordRequest] = Field(default_factory=list, max_length=100000)
     submission_cancellations: list[BackupCancellation] = Field(default_factory=list, max_length=100000)
+    monthly_goals: list[MonthlyGoal] = Field(default_factory=list, max_length=120000)
     hourly_records: list[BackupHourly] = Field(default_factory=list, max_length=100000)
 
 
@@ -951,6 +983,8 @@ class BackupPayload(BaseModel):
 
 def validate_backup_tables(payload: BackupPayload):
     tables = payload.tables.model_dump(mode="json")
+    for goal in tables['monthly_goals']:
+        month_start(goal['month'])
     records_by_id = {row['id']: row for row in tables['records']}
     for row in tables['record_requests']:
         if row['record_id'] not in records_by_id:

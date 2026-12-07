@@ -268,6 +268,7 @@ function renderRecordTable() {
 function renderOvertimeCalendar() {
     if (!currentState.totals) return;
     renderDailyAttendance();
+    renderMonthlyGoal();
     renderPayroll();
     renderHourly();
     renderPendingSubmissions();
