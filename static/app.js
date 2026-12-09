@@ -268,10 +268,10 @@ function renderRecordTable() {
 function renderOvertimeCalendar() {
     if (!currentState.totals) return;
     renderDailyAttendance();
-    renderMonthlyGoal();
-    renderPayroll();
-    renderHourly();
-    renderPendingSubmissions();
+    if (typeof renderMonthlyGoal === 'function') renderMonthlyGoal();
+    if (typeof renderPayroll === 'function') renderPayroll();
+    if (typeof renderHourly === 'function') renderHourly();
+    if (typeof renderPendingSubmissions === 'function') renderPendingSubmissions();
     const month = document.getElementById('monthSelect').value;
     const allMonths = month === 'ALL';
     const locked = currentState.locked;
