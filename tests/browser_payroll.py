@@ -47,6 +47,8 @@ def main():
                 days = page.evaluate("() => { const d=new Date(); return new Date(d.getFullYear(), d.getMonth()+1, 0).getDate()-d.getDate()+1; }")
                 page.locator('#goalRest').fill(str(days - 1))
                 expect(page.locator('#goalResult')).to_contain_text('每天做 10 件')
+                page.locator('#goalStock').fill('4')
+                expect(page.locator('#goalResult')).to_contain_text('每天做 6 件')
                 page.locator('#goalProduct').select_option('轴套')
                 expect(page.locator('#goalResult')).to_contain_text('正单价')
                 page.locator('#goalProduct').select_option('')
