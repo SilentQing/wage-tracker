@@ -86,6 +86,24 @@
             </form>
         </section>
 
+        <details id="rushPanel" class="bg-white p-4 rounded-xl shadow-sm space-y-3">
+            <summary class="font-bold cursor-pointer">赶货计算</summary>
+            <form id="rushForm" class="space-y-3">
+                <label class="block text-sm">赶货产品<select id="rushProduct" name="product" required class="block w-full border rounded-lg px-2 py-2"></select></label>
+                <div class="grid grid-cols-2 gap-3">
+                    <label class="text-sm">发货截止日（含当天）<input type="date" name="deadline" required class="block w-full border rounded-lg px-2 py-2"></label>
+                    <label class="text-sm">今天还能生产<input type="number" name="today_remaining" min="0" max="1" step="0.01" value="0.5" required class="block w-full border rounded-lg px-2 py-2">天（0 到 1）</label>
+                    <label class="text-sm">还需发货（件，含手头库存）<input type="number" name="gap" min="0" max="100000000" required class="block w-full border rounded-lg px-2 py-2"></label>
+                    <label class="text-sm">已做未交合格件<input type="number" name="stock" min="0" max="100000000" value="0" required class="block w-full border rounded-lg px-2 py-2"></label>
+                    <label class="text-sm">预计报废率（%）<input type="number" name="scrap_percent" min="0" max="99.99" step="0.01" value="0" required class="block w-full border rounded-lg px-2 py-2"></label>
+                </div>
+                <button class="border rounded-lg px-3 py-2 text-sm">估算能否赶上</button>
+            </form>
+            <p id="rushVerdict" role="status" class="font-bold text-blue-600"></p>
+            <p id="rushRates" class="text-sm"></p>
+            <p class="text-xs text-slate-500">按自然日估算。历史效率来自该产品最近最多 9 个交件日的累计数量回归；近期效率结合上次交件后的时间和已做未交数量。上次交件若留有库存，近期估算可能偏高。</p>
+        </details>
+
         <div class="grid md:grid-cols-2 gap-4">
             <div class="bg-white p-4 rounded-xl shadow-sm space-y-3">
                 <h2 class="font-bold text-slate-800 border-b pb-2">📝 录入上交数量</h2>
@@ -357,6 +375,7 @@
     <script src="/static/hourly.js"></script>
     <script src="/static/submissions.js"></script>
     <script src="/static/backups.js"></script>
+    <script src="/static/rush.js"></script>
     <script src="/static/goals.js"></script>
     <script src="/static/app.js"></script>
 </body>

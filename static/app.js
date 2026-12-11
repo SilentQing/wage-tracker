@@ -170,6 +170,7 @@ function openQuantitySummary() {
 }
 
 function renderAll() {
+    if (typeof renderRushProducts === 'function') renderRushProducts();
     const qtyByPart = Object.create(null);
     const payByPart = Object.create(null);
     const unpriced = new Set();

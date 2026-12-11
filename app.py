@@ -4,6 +4,7 @@ import calendar
 import csv
 import io
 import json
+import math
 import os
 import secrets
 import sqlite3
@@ -479,6 +480,62 @@ def save_monthly_goal(item: MonthlyGoal):
 def get_all_data(month: str = "ALL"):
     with database() as conn:
         return ledger_data(conn, month)
+
+
+class RushEstimate(BaseModel):
+    product: Name
+    deadline: date
+    gap: int = Field(ge=0, le=100000000)
+    stock: int = Field(ge=0, le=100000000)
+    scrap_percent: Decimal = Field(ge=0, le=99.99, decimal_places=2)
+    today_remaining: Decimal = Field(ge=0, le=1, decimal_places=2)
+
+
+@app.post("/api/rush-estimate")
+def rush_estimate(item: RushEstimate):
+    today = date.today()
+    with database() as conn:
+        rows = conn.execute("""SELECT record_date, SUM(quantity) AS qty FROM records
+            WHERE part_name=? AND deleted=0 AND record_date<=? AND date(record_date)=record_date
+            GROUP BY record_date ORDER BY record_date DESC LIMIT 9""",
+            (item.product, today.isoformat())).fetchall()
+    points = []
+    for row in reversed(rows):
+        try:
+            day = date.fromisoformat(row['record_date'])
+        except ValueError:
+            continue
+        points.append((day, row['qty']))
+
+    # Regress cumulative deliveries on elapsed calendar days. The first delivery
+    # is a baseline because its production start is unknown.
+    historical = recent = None
+    elapsed = None
+    if points:
+        elapsed = max(0.0, (today - points[-1][0]).days - float(item.today_remaining))
+    if len(points) >= 2:
+        cumulative = 0
+        xs, ys = [], []
+        for day, qty in points:
+            cumulative += qty
+            xs.append((day - points[0][0]).days)
+            ys.append(cumulative)
+        mean_x, mean_y = sum(xs) / len(xs), sum(ys) / len(ys)
+        historical = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys)) / sum((x - mean_x)**2 for x in xs)
+        # Give the historical rate the weight of one typical delivery interval.
+        interval = xs[-1] / (len(xs) - 1)
+        recent = (historical * interval + item.stock) / (interval + elapsed) if elapsed else historical
+    elif elapsed and item.stock:
+        recent = item.stock / elapsed
+
+    needed = math.ceil(max(0, item.gap - item.stock) / (1 - item.scrap_percent / 100))
+    days = max(Decimal(0), (item.deadline - today).days + item.today_remaining)
+    required = float(needed / days) if days else None
+    capacity = math.floor(recent * float(days) + 1e-9) if recent is not None else None
+    return dict(samples=len(points), first=points[0][0] if points else None,
+                last=points[-1][0] if points else None, historical=historical, recent=recent,
+                needed=needed, days=float(days), required=required, capacity=capacity,
+                overdue=item.deadline < today)
 
 
 def default_price(conn, part_name):
