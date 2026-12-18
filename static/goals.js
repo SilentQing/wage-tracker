@@ -4,6 +4,56 @@ const goalRest = document.getElementById('goalRest');
 const goalProduct = document.getElementById('goalProduct');
 
 const goalStock = document.getElementById('goalStock');
+const forecastPanel = document.getElementById('incomeForecast');
+let forecastTimer;
+let forecastVersion = 0;
+
+function previewIncome({today, days, earned, name, price, version}) {
+    const amount = document.getElementById('forecastAmount');
+    const basis = document.getElementById('forecastBasis');
+    const stock = Number(goalStock.value);
+    forecastPanel.hidden = false;
+    amount.textContent = '—';
+    if (!name || !(price > 0)) {
+        basis.textContent = '选择有单价的产品后可预估收入。';
+        return;
+    }
+    const show = (rate, workdays) => {
+        const pieces = stock + Math.floor(rate * workdays + 1e-9);
+        const cents = Math.round(earned * 100) + Math.round(pieces * price * 100 + 1e-8);
+        amount.textContent = '¥' + (cents / 100).toLocaleString('zh-CN', {
+            minimumFractionDigits: 2, maximumFractionDigits: 2
+        });
+        const pace = workdays
+            ? `近期每天约 ${rate.toLocaleString('zh-CN', {maximumFractionDigits: 2})} 件，剩余 ${workdays} 天`
+            : '无剩余生产日';
+        basis.textContent = `${pace}。已计 ¥${earned.toFixed(2)}，预计另交 ${pieces} 件（含未交 ${stock} 件），按 ¥${price}/件计算。未预估后续加班和奖金。`;
+    };
+    if (!days) return show(0, 0);
+    basis.textContent = '正在计算近期效率…';
+    forecastTimer = setTimeout(async () => {
+        try {
+            // Reuse the same delivery history and stock adjustment as the rush panel.
+            const response = await apiRequest('/api/rush-estimate', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({product: name, deadline: today, gap: 0,
+                    stock, scrap_percent: 0, today_remaining: 1})
+            });
+            const {recent, last} = await response.json();
+            if (version !== forecastVersion) return;
+            // Today's delivery is already included in the ledger.
+            const workdays = Math.max(0, days - (last === today ? 1 : 0));
+            if (!workdays) return show(0, 0);
+            if (!Number.isFinite(recent)) {
+                basis.textContent = '近期记录不足，暂无法估算。可补充交件记录或已做未交数量。';
+                return;
+            }
+            show(recent, workdays);
+        } catch {
+            if (version === forecastVersion) basis.textContent = '暂时无法读取近期效率，请稍后重试。';
+        }
+    }, 250);
+}
 
 function renderMonthlyGoal() {
     const month = document.getElementById('monthSelect').value;
@@ -23,6 +73,9 @@ function renderMonthlyGoal() {
 }
 
 function previewMonthlyGoal() {
+    const version = ++forecastVersion;
+    clearTimeout(forecastTimer);
+    forecastPanel.hidden = true;
     const output = document.getElementById('goalResult');
     const progress = document.getElementById('goalProgress');
     progress.textContent = '';
@@ -40,12 +93,13 @@ function previewMonthlyGoal() {
     const earned = currentState.totals.total_pay;
     const gapCents = Math.max(0, Math.round(goalTarget.valueAsNumber * 100) - Math.round(earned * 100));
     progress.textContent = `已计应发 ¥${earned.toFixed(2)} · 距目标 ¥${(gapCents / 100).toFixed(2)} · 剩余 ${days} 个生产日（含今天，如在本月）`;
-    if (!gapCents) { output.textContent = '已达到本月收入目标。'; return; }
-    if (!remaining) { output.textContent = '本月已结束。'; return; }
     const recent = currentState.latest_product;
     const name = goalProduct.value || recent?.part_name;
     const part = currentState.part_types.find(item => item.name === name);
     const price = goalProduct.value ? part?.unit_price : recent?.unit_price ?? part?.unit_price;
+    if (month === currentMonth) previewIncome({today, days, earned, name, price, version});
+    if (!gapCents) { output.textContent = '已达到本月收入目标。'; return; }
+    if (!remaining) { output.textContent = '本月已结束。'; return; }
     if (!name || !(price > 0)) {
         output.textContent = '请选择有正单价的产品，或先设置产品默认单价。';
         return;
