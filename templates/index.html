@@ -82,15 +82,14 @@
                 <label class="block text-sm">该产品已做未交（件）<input id="goalStock" type="number" min="0" max="100000000" step="1" placeholder="临时试算" class="block w-full border rounded-lg px-2 py-2"></label>
                 <p id="goalProgress" class="text-sm"></p>
                 <p id="goalResult" aria-live="polite" class="font-bold text-blue-600"></p>
-                <div id="incomeForecast" hidden class="bg-slate-50 rounded-lg px-3 py-2" role="status">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <span class="text-sm font-bold">预计本月应发</span>
-                        <strong id="forecastAmount" class="text-blue-600"></strong>
-                    </div>
-                    <p id="forecastBasis" class="text-xs text-slate-500"></p>
-                </div>
                 <button class="border rounded-lg px-3 py-2 text-sm">保存本月目标</button>
             </form>
+            <div class="bg-blue-50 rounded-lg p-4 space-y-2" aria-live="polite">
+                <h3 class="text-sm font-bold">按最近效率预计本月收入</h3>
+                <p id="goalForecastAmount" class="text-2xl font-bold text-blue-600">正在估算…</p>
+                <p id="goalForecastDetails" class="text-sm"></p>
+                <p id="goalForecastBasis" class="text-xs text-slate-500"></p>
+            </div>
         </section>
 
         <details id="rushPanel" class="bg-white p-4 rounded-xl shadow-sm space-y-3">
